@@ -6953,7 +6953,9 @@
 
           // Check nearby obstacle ahead and steer away
           let avoidOffset = 0;
-          for (const obs of obstacles) {
+          const v63 = v63AiOn(racer);
+          if (v63) avoidOffset = v63AvoidOffset(racer);
+          else for (const obs of obstacles) {
             if (!obs.destroyed && obs.z < racer.z && obs.z > racer.z - 14 && Math.abs(obs.x - racer.x) < obs.radius + 2.2) {
               avoidOffset = racer.x >= obs.x ? 5.5 : -5.5;
               break;
@@ -6964,9 +6966,9 @@
           const diffX = targetX - racer.x;
           racer.x = forkClamp(racer, enforceInvisibleBarrier(racer.x + Math.sign(diffX) * Math.min(Math.abs(diffX), charDef.turnSpeed * 0.85 * dt)));
 
-          const aiSprintFactor = aiStaminaFactor(racer, dt);
+          const aiSprintFactor = v63 ? 1 : aiStaminaFactor(racer, dt);
           const coast = racer.crossWall !== undefined && racer.crossWall !== null ? 0.35 : 1;
-          racer.z -= (charDef.baseSpeed * aiSprintFactor * (racer.speedMul || 1) * (RACE.v24SpeedK || 1) + boostAdd + draftBonus(racer, dt)) * scMult * slowFactor * coast * dt;
+          racer.z -= ((v63 ? v63AiSpeed(racer, charDef, dt) : charDef.baseSpeed * aiSprintFactor) * (racer.speedMul || 1) * (RACE.v24SpeedK || 1) + boostAdd + draftBonus(racer, dt)) * scMult * slowFactor * coast * dt;
           if (racer.z <= RACE.finishZ) markCrossed(racer);
           // A IA às vezes mira nos atalhos
           if (!racer.aiShortcut) racer.aiShortcut = Math.random() < 0.45 ? 1 : -1;
@@ -6975,7 +6977,7 @@
           if (!nextSc) racer.aiShortcut = 0;
           aiSeekOasis(racer);
           aiForkSteer(racer);
-          aiMaybeJump(racer);
+          if (v63) v63AiJump(racer, dt); else aiMaybeJump(racer);
           checkOases(racer);
 
           if (racer.standCharge >= 100 && Math.random() < dt * 0.6) {
@@ -27240,6 +27242,212 @@
     }
 
     // ============================================================================
+    // v63 — CORRIDA MAIS JUSTA: traçado sorteado a cada corrida, menos obstáculos em formações
+    // com ritmo, rivais que correm de verdade e acompanham a sua força, e dificuldade.
+    // ============================================================================
+    const V63_DIFF = {
+      easy: { name: ['Fácil', 'Easy', 'Fácil'], icon: '🌱', base: 0.9, sprint: 0.8, band: 0.06, gap: 1.3, wall: 0.6, jump: 0.6, dodge: 0.7, react: 14 },
+      normal: { name: ['Normal', 'Normal', 'Normal'], icon: '🤠', base: 0.975, sprint: 0.95, band: 0.1, gap: 1.0, wall: 1.0, jump: 0.88, dodge: 0.92, react: 20 },
+      hard: { name: ['Difícil', 'Hard', 'Difícil'], icon: '🔥', base: 1.02, sprint: 1.0, band: 0.12, gap: 0.86, wall: 1.25, jump: 0.96, dodge: 0.98, react: 24 },
+      lenda: { name: ['Lenda', 'Legend', 'Leyenda'], icon: '👑', base: 1.065, sprint: 1.06, band: 0.14, gap: 0.76, wall: 1.5, jump: 1.0, dodge: 1.0, react: 28 }
+    };
+    const V63_SKIP = ['story', 'charstory', 'chefes', 'sandbox', 'passeio', 'semtrilha', 'dojo'];
+    const V63 = { race: null, seed: 1 };
+    function v63DiffKey() { const k = v32Set().diff; return V63_DIFF[k] ? k : 'normal'; }
+    function v63Diff() { return V63_DIFF[v63DiffKey()]; }
+    function v63Hash(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) || 1; }
+    // semente: aleatória no solo; igual para todos no multiplayer e no Desafio do Dia
+    function v63Seed() {
+      try { if (multiplayerState && multiplayerState.enabled && multiplayerState.raceId) return v63Hash('mp:' + multiplayerState.raceId); } catch (_) {}
+      try { if (typeof V49 !== 'undefined' && V49.daily && V49.daily.on) return v63Hash('daily:' + JSON.stringify(V49.daily.cfg)); } catch (_) {}
+      return (Math.floor(Math.random() * 2147483646) + 1);
+    }
+    // ---------- obstáculos em formações, com ritmo ----------
+    function v63Populate() {
+      while (obstaclesGroup.children.length > 0) obstaclesGroup.remove(obstaclesGroup.children[0]);
+      obstacles = [];
+      let seed = V63.seed = v63Seed();
+      const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+      const D = v63Diff();
+      const lanes = [-9.5, -4.8, 0, 4.8, 9.5];
+      let form = 0;
+      const put = (laneOrX, z, zi, opt) => {
+        const pair = ZONE_OBSTACLES[zi] || ZONE_OBSTACLES[0];
+        const type = (opt && opt.type) || (rand() > 0.5 ? pair[0] : pair[1]);
+        const scale = (opt && opt.scale) || (0.85 + rand() * 0.35);
+        const x = typeof laneOrX === 'number' && Number.isInteger(laneOrX) && laneOrX >= 0 && laneOrX < 5 ? lanes[laneOrX] + (rand() - 0.5) * 1.2 : laneOrX;
+        const mesh = makeObstacleMeshByType(type, scale, zi);
+        mesh.position.set(x, 0, z);
+        obstaclesGroup.add(mesh);
+        obstacles.push({ type, x, z, radius: OBSTACLE_INFO[type].radius * scale, destroyed: false, mesh, v63f: form });
+      };
+      let z = START_Z - 60;
+      while (z > FINISH_Z + 40) {
+        const zi = getZoneIndexAt(z);
+        // ponte do riacho fica livre
+        if (zi === 1 && Math.abs(z - (zoneStart(1) - 240)) < 12) { z -= 20; continue; }
+        const from = zi === 0 ? START_Z : WORLD_ZONES[zi].fromZ;
+        const to = zi + 1 < WORLD_ZONES.length ? WORLD_ZONES[zi + 1].fromZ : FINISH_Z;
+        const t = THREE.MathUtils.clamp((from - z) / Math.max(1, from - to), 0, 1);
+        // cada área começa tranquila e aperta até o fim dela
+        const intensity = 0.25 + 0.75 * t * t * (3 - 2 * t);
+        form++;
+        const roll = rand();
+        let used = 10;
+        if (roll < 0.34 - intensity * 0.12) {
+          // obstáculo isolado
+          put(Math.floor(rand() * 5), z, zi);
+        } else if (roll < 0.58) {
+          // dupla com passagem no meio ou nas pontas
+          const a = Math.floor(rand() * 4); put(a, z, zi); put(Math.min(4, a + 1 + (rand() < 0.5 ? 1 : 0)), z - (rand() - 0.5) * 2, zi);
+        } else if (roll < 0.58 + 0.2 * D.wall * (0.5 + intensity)) {
+          // muro com brecha (1 ou 2 pistas livres)
+          const open = Math.floor(rand() * 5), wide = D.wall < 1.2 && rand() < 0.6;
+          for (let l = 0; l < 5; l++) { if (l === open || (wide && l === Math.min(4, open + 1))) continue; put(l, z + (rand() - 0.5) * 1.5, zi); }
+        } else if (roll < 0.93) {
+          // zigue-zague (3 obstáculos alternando os lados)
+          const start = rand() < 0.5 ? 0 : 1;
+          for (let k = 0; k < 3; k++) { const side = (k + start) % 2 === 0; put(side ? (rand() < 0.5 ? 0 : 1) : (rand() < 0.5 ? 3 : 4), z - k * 11, zi); }
+          used = 26;
+        } else {
+          // fileira baixa de ponta a ponta: só pulando
+          const pair = ZONE_OBSTACLES[zi] || ZONE_OBSTACLES[0];
+          for (let l = 0; l < 5; l++) put(l, z, zi, { scale: 0.72, type: pair[1] });
+        }
+        const gap = (82 - intensity * 30) * D.gap * (0.8 + rand() * 0.5);
+        z -= used + gap;
+      }
+    }
+    // depois de configurar a corrida: largada livre e primeira parte mais leve (aperta perto do fim)
+    function v63ShapeRace() {
+      const len = Math.max(1, RACE.startZ - RACE.finishZ);
+      let seed = (V63.seed ^ 0x5bd1e995) >>> 0 || 7;
+      const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+      const drop = new Set();
+      const forms = new Map();
+      obstacles.forEach((o) => { if (o.v63f) { if (!forms.has(o.v63f)) forms.set(o.v63f, o.z); } });
+      forms.forEach((zf, f) => {
+        const p = (RACE.startZ - zf) / len;
+        if (p < 0 || p > 1) return;
+        if (RACE.startZ - zf < 70) { drop.add(f); return; }
+        if (p < 0.35 && rand() < 0.3) drop.add(f);
+      });
+      obstacles.forEach((o) => { if (o.v63f && drop.has(o.v63f)) { o.destroyed = true; if (o.mesh) o.mesh.visible = false; } });
+    }
+    // ---------- rivais ----------
+    function v63AiOn(r) {
+      if (!r || r.isPlayer || r.isRemote || !String(r.id).startsWith('ai_rival_')) return false;
+      if (multiplayerState && multiplayerState.enabled) return false;
+      if (V63_SKIP.includes(RACE.mode)) return false;
+      try { if (v35S().rules && v35S().rules.on && RACE.mode === 'sandbox') return false; } catch (_) {}
+      return true;
+    }
+    function v63RaceInfo() {
+      if (V63.race) return V63.race;
+      const p = racers.find(r => r.isPlayer);
+      let st = null; try { st = p && (p.stats || getPlayerStats(getCharacterDef(p.charId))); } catch (_) {}
+      V63.race = { base: st ? st.baseSpeed : 31, sprint: st ? st.sprintBonus : 18, regen: st ? st.regen : 17, drain: st ? st.drain : 28, len: Math.max(1, RACE.startZ - RACE.finishZ) };
+      return V63.race;
+    }
+    function v63AiSpeed(r, def, dt) {
+      const S = v63RaceInfo(), D = v63Diff();
+      if (!r.v63) { r.v63 = { pers: 0.97 + Math.random() * 0.06, sprint: false, restTo: 55 + Math.random() * 30, nerve: Math.random() }; }
+      const A = r.v63;
+      const prog = THREE.MathUtils.clamp((RACE.startZ - r.z) / S.len, 0, 1);
+      const final = prog > 0.72 - A.nerve * 0.08;
+      if (r.exhausted && r.stamina >= 35) r.exhausted = false;
+      // quando correr: guarda fôlego e solta tudo na reta final
+      if (final) A.sprint = !r.exhausted && r.stamina > 3;
+      else if (A.sprint) { if (r.stamina < 22 + A.nerve * 10) { A.sprint = false; A.restTo = 55 + Math.random() * 35; } }
+      else if (!r.exhausted && r.stamina >= A.restTo) A.sprint = true;
+      if (A.sprint && !r.exhausted) {
+        if (!(r.staminaFreeTimer > 0)) r.stamina = Math.max(0, r.stamina - dt * S.drain * 0.95);
+        if (r.stamina <= 0.5) { r.exhausted = true; A.sprint = false; }
+      } else r.stamina = Math.min(100, r.stamina + dt * S.regen);
+      r.aiSprinting = A.sprint;
+      let v = THREE.MathUtils.lerp(def.baseSpeed, S.base, 0.85) * D.base * A.pers;
+      if (A.sprint && !r.exhausted) v += S.sprint * D.sprint;
+      if (r.exhausted) v *= 0.9;
+      // disputa: quem ficou para trás aperta, quem disparou segura um pouco
+      const p = racers.find(x => x.isPlayer);
+      if (p && !p.finished && !(p.crossWall !== undefined && p.crossWall !== null)) {
+        const gap = r.z - p.z; // positivo = rival atrás de você
+        let k = THREE.MathUtils.clamp(gap / 55, -1, 1) * D.band;
+        if (final) k *= 0.5;
+        v *= 1 + k;
+      }
+      return v;
+    }
+    // desvio: procura a brecha mais perto no trecho à frente
+    const _v63Lanes = [-9.5, -4.8, 0, 4.8, 9.5];
+    function v63AvoidOffset(r) {
+      const D = v63Diff();
+      const look = D.react;
+      const blocked = [false, false, false, false, false];
+      let any = false, inPath = false;
+      for (const o of obstacles) {
+        if (o.destroyed) continue;
+        const dz = r.z - o.z;
+        if (dz < 1.5 || dz > look) continue;
+        _v63Lanes.forEach((lx, i) => { if (Math.abs(o.x - lx) < o.radius + 1.9) { blocked[i] = true; any = true; } });
+        if (Math.abs(o.x - r.x) < o.radius + 1.6) inPath = true;
+      }
+      if (!any) { r.v63Lane = null; return 0; }
+      if (!inPath && r.v63Lane === undefined) return 0;
+      if (r.v63Lane !== null && r.v63Lane !== undefined && !blocked[r.v63Lane]) return _v63Lanes[r.v63Lane] - r.aiLaneOffset;
+      // às vezes o rival "não vê" (depende da dificuldade)
+      if (inPath && Math.random() > D.dodge && !r.v63Miss) { r.v63Miss = 0.6; }
+      if (r.v63Miss > 0) return 0;
+      let best = -1, bd = 1e9;
+      blocked.forEach((b, i) => { if (b) return; const d = Math.abs(_v63Lanes[i] - r.x); if (d < bd) { bd = d; best = i; } });
+      if (best < 0) { r.v63Lane = null; return 0; } // fileira inteira: vai pular
+      r.v63Lane = best;
+      return _v63Lanes[best] - r.aiLaneOffset;
+    }
+    function v63AiJump(r, dt) {
+      if (r.v63Miss > 0) r.v63Miss -= dt || 0.016;
+      const D = v63Diff();
+      for (const o of obstacles) {
+        if (o.destroyed) continue;
+        const dz = r.z - o.z;
+        if (dz > 2.2 && dz < 5.5 && Math.abs(o.x - r.x) < o.radius + 0.9) {
+          if (r.aiJumpObs !== o) { r.aiJumpObs = o; if (Math.random() < D.jump) tryJump(r); }
+          return;
+        }
+      }
+    }
+    // ---------- dificuldade nas configurações ----------
+    function v63SettingsHtml() {
+      const cur = v63DiffKey(), L = V50L();
+      return `<div id="v63-sec" class="rounded-2xl bg-stone-950/60 border border-white/10 p-3 space-y-2">
+        <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-200">🏇 ${T3('Dificuldade dos rivais', 'Rival difficulty', 'Dificultad de los rivales')}</div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${Object.keys(V63_DIFF).map(k => `<button type="button" data-v63d="${k}" class="${cur === k ? 'gold-btn' : 'dark-btn'} rounded-xl px-2 py-2 text-xs font-extrabold cursor-pointer">${V63_DIFF[k].icon} ${V63_DIFF[k].name[L]}</button>`).join('')}</div>
+        <div class="text-[11px] text-stone-400">${T3('Os rivais acompanham a sua força (melhorias, cavalo, talentos) e usam o fôlego como você. Vale para as corridas solo.', 'Rivals keep up with your strength (upgrades, horse, talents) and use stamina like you. Applies to solo races.', 'Los rivales siguen tu fuerza (mejoras, caballo, talentos) y usan el aliento como tú. Vale para carreras en solitario.')}</div></div>`;
+    }
+    function initV63() {
+      populateDesertObstacles = v63Populate;
+      const baseCfg = configureRace;
+      configureRace = function () { const out = baseCfg.apply(this, arguments); try { V63.race = null; v63ShapeRace(); } catch (e) { console.warn('v63 shape', e); } return out; };
+      const baseSet = v32OpenSettings;
+      v32OpenSettings = function () {
+        const out = baseSet.apply(this, arguments);
+        try {
+          const body = document.getElementById('v32-set-body');
+          if (body && !document.getElementById('v63-sec')) {
+            body.insertAdjacentHTML('afterbegin', v63SettingsHtml());
+            const bind = () => body.querySelectorAll('[data-v63d]').forEach(b => b.onclick = () => {
+              v32Set().diff = b.dataset.v63d; persistSaveData();
+              document.getElementById('v63-sec').outerHTML = v63SettingsHtml(); bind();
+              showToast(T3('Dificuldade: {d}', 'Difficulty: {d}', 'Dificultad: {d}', { d: V63_DIFF[b.dataset.v63d].icon + ' ' + V63_DIFF[b.dataset.v63d].name[V50L()] }));
+            });
+            bind();
+          }
+        } catch (e) { console.warn('v63 set', e); }
+        return out;
+      };
+    }
+
+    // ============================================================================
     // 7. EVENT LISTENERS & MAIN RENDER LOOP
     // ============================================================================
     function bindEvents() {
@@ -27429,7 +27637,7 @@
       initV29();
       initV30();
       initIcons();
-      [initV32, initV33, initV34, initV35, initV36, initV37, initV37b, initV37c, initV37d, initV37f, initV37g, initV38m, initV38j, initV39, initV40, initV41, initV42, initV43, initV44, initV45, initV47, initV49, initV50, initV51, initV52, initV53, initV59, initV60, initV61, initV62].forEach((f) => {
+      [initV32, initV33, initV34, initV35, initV36, initV37, initV37b, initV37c, initV37d, initV37f, initV37g, initV38m, initV38j, initV39, initV40, initV41, initV42, initV43, initV44, initV45, initV47, initV49, initV50, initV51, initV52, initV53, initV59, initV60, initV61, initV62, initV63].forEach((f) => {
         try { f(); } catch (e) { console.error('init ' + f.name, e); (window.__ifBootErr = window.__ifBootErr || []).push(f.name + ': ' + (e && e.message)); }
       });
       try { renderer.setSize(window.innerWidth, window.innerHeight); } catch (_) {}
