@@ -18536,7 +18536,7 @@
       const snd = document.getElementById('btn-toggle-sound');
       if (!snd) return;
       snd.insertAdjacentHTML('beforebegin', `<button id="btn-open-settings" type="button" class="dark-btn rounded-2xl px-3.5 py-2.5 text-sm font-bold cursor-pointer" title="${T3('Configurações', 'Settings', 'Ajustes')}">⚙️</button>`);
-      document.getElementById('btn-open-settings').addEventListener('click', v32OpenSettings);
+      document.getElementById('btn-open-settings').addEventListener('click', () => v32OpenSettings());
     }
 
     // ---------- Tutorial rápido ----------
@@ -26200,7 +26200,7 @@
         try { const btn = document.getElementById('btn-result-rematch'); if (btn && gamePhase === 'finished') btn.click(); else startRace(); } finally { V52.restarting = false; }
       };
       el.querySelector('[data-v52now]').addEventListener('click', go);
-      el.querySelector('[data-v52stop]').addEventListener('click', v52StopAfk);
+      el.querySelector('[data-v52stop]').addEventListener('click', () => v52StopAfk());
       clearInterval(V52.timer);
       V52.timer = setInterval(() => {
         V52.nextT -= 1;
