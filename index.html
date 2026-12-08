@@ -27080,7 +27080,9 @@
         <div class="text-[11px] text-stone-400">${T3('Seu progresso fica salvo em Documentos\\Iron Frontier, com cópia de segurança automática.', 'Your progress is saved in Documents\\Iron Frontier, with automatic backups.', 'Tu progreso se guarda en Documentos\\Iron Frontier, con copias automáticas.')}</div>
         <div class="flex flex-wrap gap-2">${btn('v62-f-home', '📁 ' + T3('Pasta do jogo', 'Game folder', 'Carpeta del juego'))}${btn('v62-f-photos', '📸 ' + T3('Fotos', 'Photos', 'Fotos'))}${btn('v62-f-music', '🎵 ' + T3('Músicas', 'Music', 'Música'))}${btn('v62-bk', '💾 ' + T3('Fazer backup agora', 'Back up now', 'Copia ahora'))}</div>
         <details class="text-xs text-stone-300"><summary class="cursor-pointer font-bold text-amber-100">♻️ ${T3('Restaurar uma cópia de segurança', 'Restore a backup', 'Restaurar una copia')}</summary><div id="v62-bklist" class="mt-2 space-y-1 max-h-48 overflow-y-auto"></div></details>
-        <div class="flex flex-wrap items-center gap-2">${btn('v62-upd', '🔄 ' + T3('Procurar atualização', 'Check for update', 'Buscar actualización'))}<span id="v62-updst" class="text-[11px] text-stone-400"></span></div>`;
+        <div class="flex flex-wrap items-center gap-2">${btn('v62-upd', '🔄 ' + T3('Procurar atualização', 'Check for update', 'Buscar actualización'))}<span id="v62-updst" class="text-[11px] text-stone-400"></span></div>
+        <div class="flex flex-wrap items-center gap-2"><span class="text-xs font-bold text-stone-200">🎞️ ${T3('Limite de FPS', 'FPS limit', 'Límite de FPS')}</span>${btn('v62-fps-off', '🚀 ' + T3('Sem limite', 'Unlimited', 'Sin límite'), v32Set().fpsCap !== 'monitor')}${btn('v62-fps-mon', '🖥️ ' + T3('Taxa do monitor', 'Monitor rate', 'Tasa del monitor'), v32Set().fpsCap === 'monitor')}</div>
+        <div class="text-[11px] text-stone-400">${T3('Sem limite: mais FPS e menos atraso nos controles, mas a placa trabalha mais (esquenta e gasta mais bateria).', 'Unlimited: more FPS and less input lag, but the GPU works harder (more heat and battery use).', 'Sin límite: más FPS y menos retraso, pero la tarjeta trabaja más (más calor y batería).')}</div>`;
       }
       return h + '</div>';
     }
@@ -27090,6 +27092,9 @@
       sec.querySelector('#v62-imp').onclick = v62Import;
       if (!V62.app) return;
       const A = V62.app;
+      const fpsSet = (v) => { v32Set().fpsCap = v; persistSaveData(); const sec2 = document.getElementById('v62-sec'); if (sec2) { sec2.outerHTML = v62SettingsHtml(); v62FillSettings(); } showToast(v === 'monitor' ? T3('🖥️ FPS na taxa do monitor', '🖥️ FPS at monitor rate', '🖥️ FPS a la tasa del monitor') : T3('🚀 FPS sem limite', '🚀 Unlimited FPS', '🚀 FPS sin límite')); };
+      sec.querySelector('#v62-fps-off').onclick = () => fpsSet('free');
+      sec.querySelector('#v62-fps-mon').onclick = () => fpsSet('monitor');
       sec.querySelector('#v62-f-home').onclick = () => A.openFolder('home');
       sec.querySelector('#v62-f-photos').onclick = () => A.openFolder('photos');
       sec.querySelector('#v62-f-music').onclick = () => A.openFolder('music');
@@ -27575,10 +27580,20 @@
 
     let lastFrameTime = performance.now();
     let totalElapsed = 0;
+    // v64: no app de PC, "Sem limite" desenha o mais rápido que a placa aguentar (o navegador prende na taxa do monitor)
+    const IF_FRAME = { ch: null, cb: null };
+    function ifUncapped() { try { return Boolean(window.IFAPP && window.IFAPP.isApp) && v32Set().fpsCap !== 'monitor'; } catch (_) { return false; } }
+    function ifNextFrame(cb) {
+      if (ifUncapped()) {
+        if (!IF_FRAME.ch) { IF_FRAME.ch = new MessageChannel(); IF_FRAME.ch.port1.onmessage = () => { const f = IF_FRAME.cb; IF_FRAME.cb = null; if (f) f(performance.now()); }; }
+        IF_FRAME.cb = cb; IF_FRAME.ch.port2.postMessage(0); return;
+      }
+      requestAnimationFrame(cb);
+    }
 
     function animateLoop(now) {
-      requestAnimationFrame(animateLoop);
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
+      ifNextFrame(animateLoop);
+      const dt = Math.min(0.05, Math.max(0.0002, (now - lastFrameTime) / 1000));
       lastFrameTime = now;
       totalElapsed += dt;
 
