@@ -27968,7 +27968,28 @@
     }
 
     // ---------------------------------------------------------------- QUADRO A QUADRO
+    // o cartaz do Nêmesis fica logo abaixo da barra de ícones do lobby (antes ficava por cima dela em telas menores)
+    function v66NemPos() {
+      const pill = document.getElementById('v30-nem-pill');
+      if (!pill || gamePhase !== 'lobby' || getComputedStyle(pill).display === 'none') return;
+      const pr = pill.getBoundingClientRect();
+      let bottom = 0;
+      const lob = document.getElementById('lobby-overlay');
+      if (!lob) return;
+      lob.querySelectorAll('button, .glass-panel, #lobby-coins').forEach((el) => {
+        if (el === pill || pill.contains(el)) return;
+        const r = el.getBoundingClientRect();
+        if (r.width < 4 || r.height < 4 || r.top > innerHeight * 0.4) return;
+        if (r.right < pr.left || r.left > pr.right) return;
+        if (r.bottom > bottom && r.top < pr.bottom + 4 && r.bottom - r.height < innerHeight * 0.35) bottom = Math.max(bottom, r.bottom);
+      });
+      const lobTop = lob.getBoundingClientRect().top;
+      const want = Math.round(bottom - lobTop + 10);
+      if (bottom && Math.abs((parseFloat(pill.style.top) || 0) - want) > 1) pill.style.top = want + 'px';
+    }
     function v66Frame(dt) {
+      V66.nemT = (V66.nemT || 0) - dt;
+      if (V66.nemT <= 0) { V66.nemT = 0.5; try { v66NemPos(); } catch (_) {} }
       if (V66.clean && V66.eyeT && performance.now() > V66.eyeT) {
         V66.eyeT = 0;
         const eye = document.getElementById('v66-eye');
